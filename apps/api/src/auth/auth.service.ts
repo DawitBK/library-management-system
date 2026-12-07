@@ -109,10 +109,16 @@ export class AuthService {
    * missing, and its role is set to the provider's at EVERY sign-in, so a change made in the provider's console is in force at the next one.
    * A person switched off here is still refused: the provider does not override that.
    */
-  async loginWithVerifiedEmail(email: string, subject: string, access?: SsoAccess): Promise<TokenPair> {
+  async loginWithVerifiedEmail(
+    email: string,
+    subject: string,
+    access?: SsoAccess,
+  ): Promise<TokenPair> {
     const role = access ? roleFromIdp(access.roles) : undefined;
     if (access && !role) {
-      throw forbidden('You have not been given access to the Library. Ask an administrator to give you a role in the identity provider.');
+      throw forbidden(
+        'You have not been given access to the Library. Ask an administrator to give you a role in the identity provider.',
+      );
     }
     const find = () =>
       this.db
