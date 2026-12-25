@@ -26,12 +26,23 @@ export function toInput(minor: number | null | undefined): string {
   return (minor / 100).toFixed(2);
 }
 
+/**
+ * Dates are shown in the library's time zone, whatever zone the server or the browser is in, so the desk
+ * and the messages to members name the same day. Set it to the same value as the API's LIBRARY_TIME_ZONE.
+ */
+const TIME_ZONE = process.env.NEXT_PUBLIC_LIBRARY_TIME_ZONE ?? 'Africa/Addis_Ababa';
+
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '–';
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? iso
-    : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    : d.toLocaleDateString('en-GB', {
+        timeZone: TIME_ZONE,
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
@@ -40,6 +51,7 @@ export function formatDateTime(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime())
     ? iso
     : d.toLocaleString('en-GB', {
+        timeZone: TIME_ZONE,
         day: '2-digit',
         month: 'short',
         year: 'numeric',

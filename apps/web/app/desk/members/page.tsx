@@ -11,8 +11,24 @@ export const metadata: Metadata = { title: 'Members', robots: { index: false } }
 
 const MEMBER_FIELDS: FieldDef[] = [
   { key: 'name', label: 'Name', required: true, maxLength: 200 },
-  { key: 'email', label: 'Email', kind: 'email', required: true, maxLength: 254 },
+  {
+    key: 'email',
+    label: 'Email',
+    kind: 'email',
+    maxLength: 254,
+    hint: 'Without one, the desk tells the member about due dates',
+  },
   { key: 'phone', label: 'Phone', maxLength: 20 },
+  {
+    key: 'remindBeforeDue',
+    label: 'Reminder before the due date',
+    kind: 'select',
+    boolean: true,
+    options: [
+      { value: 'true', label: 'Send it' },
+      { value: 'false', label: 'Member does not want it' },
+    ],
+  },
 ];
 
 export default async function MembersPage({

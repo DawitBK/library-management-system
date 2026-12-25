@@ -23,16 +23,21 @@ export function statusTone(status: string): Tone {
     case 'paid':
     case 'fulfilled':
     case 'returned':
+    case 'sent':
+    case 'told':
       return 'good';
     case 'lost':
     case 'overdue':
     case 'suspended':
     case 'expired':
+    case 'failed':
+    case 'uncertain':
       return 'bad';
     case 'held':
     case 'ready':
     case 'unpaid':
     case 'waiting':
+    case 'desk':
       return 'warn';
     case 'on_loan':
     case 'open':

@@ -1,17 +1,19 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { NoticeTable } from '@/components/notices';
 import { Empty, PageHeader, Stat, Table } from '@/components/ui';
 import { formatDate, formatMoney } from '@/lib/format';
 import { api } from '@/lib/server-api';
-import type { Hold, Loan, Page, Summary } from '@/lib/types';
+import type { Hold, Loan, Notice, Page, Summary } from '@/lib/types';
 
 export const metadata: Metadata = { title: 'Desk overview', robots: { index: false } };
 
 export default async function DeskHome() {
-  const [summary, overdue, ready] = await Promise.all([
+  const [summary, overdue, ready, toTell] = await Promise.all([
     api<Summary>('/reports/summary'),
     api<Loan[]>('/reports/overdue'),
     api<Page<Hold>>('/holds?status=ready&limit=10'),
+    api<Page<Notice>>('/notices?status=to_tell&limit=5'),
   ]);
   return (
     <>
@@ -33,6 +35,21 @@ export default async function DeskHome() {
         />
         <Stat label="Holds ready" value={ready.page.total} />
       </div>
+
+      {toTell.page.total > 0 ? (
+        <section className="mt-6">
+          <h2 className="mb-2 text-sm font-semibold">
+            To tell in person{' '}
+            <Link
+              className="ml-2 text-xs font-normal text-brand hover:underline"
+              href="/desk/notices"
+            >
+              all {toTell.page.total}
+            </Link>
+          </h2>
+          <NoticeTable notices={toTell.items} withMember />
+        </section>
+      ) : null}
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="min-w-0">
