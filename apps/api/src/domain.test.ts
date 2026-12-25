@@ -69,7 +69,15 @@ describe('OpenAPI document', () => {
   });
 
   it('marks every non-public route as needing a bearer token', () => {
-    const open = new Set(['login', 'refresh', 'logout', 'listGenres', 'listBooks', 'getBook']);
+    const open = new Set([
+      'login',
+      'refresh',
+      'logout',
+      'listGenres',
+      'listBooks',
+      'getBook',
+      'setReminderPreference',
+    ]);
     for (const op of operations) {
       expect(op.security !== undefined, op.operationId).toBe(!open.has(op.operationId));
     }

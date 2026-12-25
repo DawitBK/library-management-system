@@ -57,6 +57,19 @@ import {
   memberSchema,
   updateMemberSchema,
 } from './members/members.contract.js';
+import {
+  listNoticesQuerySchema,
+  noticePageSchema,
+  noticeSchema,
+  preferenceSchema,
+  setPreferenceSchema,
+} from './notices/notices.contract.js';
+import {
+  listOutboxQuerySchema,
+  outboxEventPageSchema,
+  outboxEventSchema,
+  outboxParamsSchema,
+} from './outbox/outbox.contract.js';
 
 type Access = 'public' | 'staff' | 'admin';
 
@@ -459,6 +472,61 @@ export function openApiDocument(): Record<string, unknown> {
       summary: 'Dashboard totals',
       ...tag('reports'),
       responses: { 200: { description: 'Totals', schema: summarySchema } },
+    }),
+    def('staff', {
+      method: 'get',
+      path: `${A}/notices`,
+      operationId: 'listNotices',
+      summary:
+        'What members were told about due dates and reserved books, and what the desk still has to tell them',
+      ...tag('notices'),
+      request: { query: query(listNoticesQuerySchema) },
+      responses: { 200: { description: 'A page', schema: noticePageSchema } },
+    }),
+    def('staff', {
+      method: 'post',
+      path: `${A}/notices/{id}/told`,
+      operationId: 'markNoticeTold',
+      summary: 'Record that the desk told the member',
+      ...tag('notices'),
+      request: { params: idParams },
+      responses: { 200: { description: 'The notice', schema: noticeSchema } },
+    }),
+    def('public', {
+      method: 'post',
+      path: `${A}/reminder-preferences`,
+      operationId: 'setReminderPreference',
+      summary: 'Turn the reminder before the due date on or off, with the link in a reminder',
+      ...tag('notices'),
+      request: { body: setPreferenceSchema },
+      responses: { 200: { description: 'The choice', schema: preferenceSchema } },
+    }),
+    def('admin', {
+      method: 'get',
+      path: `${A}/outbox-events`,
+      operationId: 'listOutboxEvents',
+      summary: 'Outgoing events, with the reason when one was not delivered',
+      ...tag('notices'),
+      request: { query: query(listOutboxQuerySchema) },
+      responses: { 200: { description: 'A page', schema: outboxEventPageSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/retry`,
+      operationId: 'retryOutboxEvent',
+      summary: 'Send a failed or uncertain message again',
+      ...tag('notices'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/dismiss`,
+      operationId: 'dismissOutboxEvent',
+      summary: 'Close a failed or uncertain message without sending it',
+      ...tag('notices'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
     }),
   ].forEach((r) => registry.add(r));
 

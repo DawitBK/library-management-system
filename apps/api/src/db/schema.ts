@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -22,6 +23,21 @@ export type Role = (typeof ROLES)[number];
 export const COPY_STATUSES = ['available', 'held', 'on_loan', 'lost', 'withdrawn'] as const;
 export const HOLD_STATUSES = ['waiting', 'ready', 'fulfilled', 'cancelled', 'expired'] as const;
 export const MEMBER_STATUSES = ['active', 'suspended'] as const;
+export const NOTICE_KINDS = ['due_soon', 'due_today', 'overdue', 'hold_ready'] as const;
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+/** Why a member has to be told in person instead of by e-mail. */
+export const DESK_REASONS = ['no_email', 'suspended', 'no_mail_server'] as const;
+export type DeskReason = (typeof DESK_REASONS)[number];
+export const OUTBOX_STATUSES = [
+  'pending',
+  'sending',
+  'sent',
+  'skipped',
+  'uncertain',
+  'failed',
+  'dismissed',
+] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
 const id = () =>
   uuid('id')
@@ -171,9 +187,12 @@ export const members = pgTable(
     id: id(),
     cardNumber: text('card_number').notNull(),
     name: text('name').notNull(),
-    email: text('email').notNull(),
+    /** Optional: a member without one is told about due dates at the desk. */
+    email: text('email'),
     phone: text('phone'),
     status: text('status', { enum: MEMBER_STATUSES }).notNull().default('active'),
+    /** The reminder before the due date is the member's choice; the later ones are not. */
+    remindBeforeDue: boolean('remind_before_due').notNull().default(true),
     version: version(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -310,6 +329,71 @@ export const holds = pgTable(
   ],
 );
 
+/**
+ * Something a member is told: a loan that is due or late, or a reserved book that is waiting. The row
+ * is written once and says what was sent, where to and when; how the sending went is on its outbox event.
+ */
+export const memberNotices = pgTable(
+  'member_notices',
+  {
+    id: id(),
+    kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
+    /** Which overdue reminder this is: 1 for the first, 2 for the second. Always 1 for the other kinds. */
+    step: integer('step').notNull().default(1),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id),
+    loanId: uuid('loan_id').references(() => loans.id),
+    /** The due date the reminder is about, as a calendar day in the library's time zone. */
+    dueOn: date('due_on', { mode: 'string' }),
+    holdId: uuid('hold_id').references(() => holds.id),
+    /** When the copy that was set aside is released again. */
+    releaseAt: timestamp('release_at', { withTimezone: true }),
+    /** Set when nothing is e-mailed and the desk tells the member. */
+    deskReason: text('desk_reason', { enum: DESK_REASONS }),
+    /** The message as it was written, and the address it was given to the mail server for. */
+    subject: text('subject'),
+    body: text('body'),
+    sentTo: text('sent_to'),
+    /** Someone at the desk told the member. */
+    toldAt: timestamp('told_at', { withTimezone: true }),
+    toldBy: uuid('told_by').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      'member_notices_kind_valid',
+      sql`${t.kind} in ('due_soon', 'due_today', 'overdue', 'hold_ready')`,
+    ),
+    check(
+      'member_notices_desk_reason_valid',
+      sql`${t.deskReason} in ('no_email', 'suspended', 'no_mail_server')`,
+    ),
+    check(
+      'member_notices_step_valid',
+      sql`${t.step} = 1 or (${t.kind} = 'overdue' and ${t.step} > 1)`,
+    ),
+    check(
+      'member_notices_subject_shape',
+      sql`case when ${t.kind} = 'hold_ready'
+        then ${t.holdId} is not null and ${t.releaseAt} is not null and ${t.loanId} is null and ${t.dueOn} is null
+        else ${t.loanId} is not null and ${t.dueOn} is not null and ${t.holdId} is null and ${t.releaseAt} is null end`,
+    ),
+    check('member_notices_told_shape', sql`(${t.toldAt} is null) = (${t.toldBy} is null)`),
+    // One reminder of each kind per loan and due date, whatever the application does.
+    uniqueIndex('member_notices_one_per_due_date')
+      .on(t.loanId, t.dueOn, t.kind, t.step)
+      .where(sql`${t.loanId} is not null`),
+    uniqueIndex('member_notices_one_per_pickup')
+      .on(t.holdId, t.releaseAt)
+      .where(sql`${t.holdId} is not null`),
+    index('member_notices_member_idx').on(t.memberId, t.createdAt),
+    index('member_notices_desk_idx')
+      .on(t.createdAt)
+      .where(sql`${t.deskReason} is not null and ${t.toldAt} is null`),
+  ],
+);
+
 /** Append-only: a trigger (migration 0001) rejects UPDATE and DELETE. */
 export const auditLog = pgTable(
   'audit_log',
@@ -348,12 +432,35 @@ export const outboxEvents = pgTable(
     id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
     topic: text('topic').notNull(),
     payload: jsonb('payload').notNull(),
+    /** The notice this event sends; an event without one is only a record of what happened. */
+    noticeId: uuid('notice_id').references(() => memberNotices.id),
+    /**
+     * pending: waiting for its (next) try. sending: a dispatcher holds it. sent and skipped are final.
+     * failed (every try was refused) and uncertain (it may have gone out) wait for an administrator,
+     * who sends it again or closes it (dismissed).
+     */
+    status: text('status', { enum: OUTBOX_STATUSES }).notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Changes with every claim, so a dispatcher that was too slow cannot overwrite a newer result. */
+    lockToken: uuid('lock_token'),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    /** Set just before the mail server gets the message: from here on nobody can say it was not sent. */
+    handedOverAt: timestamp('handed_over_at', { withTimezone: true }),
+    lastError: text('last_error'),
     createdAt: createdAt(),
     processedAt: timestamp('processed_at', { withTimezone: true }),
   },
   (t) => [
-    index('outbox_unprocessed_idx')
-      .on(t.createdAt)
+    check(
+      'outbox_status_valid',
+      sql`${t.status} in ('pending', 'sending', 'sent', 'skipped', 'uncertain', 'failed', 'dismissed')`,
+    ),
+    uniqueIndex('outbox_one_per_notice')
+      .on(t.noticeId)
+      .where(sql`${t.noticeId} is not null`),
+    index('outbox_due_idx')
+      .on(t.status, t.nextAttemptAt)
       .where(sql`${t.processedAt} is null`),
   ],
 );
@@ -366,3 +473,5 @@ export type MemberRow = typeof members.$inferSelect;
 export type LoanRow = typeof loans.$inferSelect;
 export type FineRow = typeof fines.$inferSelect;
 export type HoldRow = typeof holds.$inferSelect;
+export type NoticeRow = typeof memberNotices.$inferSelect;
+export type OutboxEventRow = typeof outboxEvents.$inferSelect;

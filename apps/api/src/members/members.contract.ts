@@ -15,9 +15,14 @@ export const memberSchema = z.object({
   id: z.uuid(),
   cardNumber: z.string().describe('Printed on the library card and scanned at the desk'),
   name: z.string(),
-  email: z.string(),
+  email: z.string().nullable(),
   phone: z.string().nullable(),
   status: z.enum(MEMBER_STATUSES),
+  remindBeforeDue: z
+    .boolean()
+    .describe(
+      'Whether the member wants the reminder before the due date; later ones always go out',
+    ),
   version: z.number().int().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -30,16 +35,24 @@ export const memberDetailSchema = memberSchema.extend({
 });
 export type MemberDetailDto = z.output<typeof memberDetailSchema>;
 
-export const createMemberSchema = z.object({ name, email, phone: phone.optional() }).strict();
+export const createMemberSchema = z
+  .object({
+    name,
+    email: email.optional().describe('Without one, the desk tells the member about due dates'),
+    phone: phone.optional(),
+    remindBeforeDue: z.boolean().optional(),
+  })
+  .strict();
 export type CreateMember = z.output<typeof createMemberSchema>;
 
 export const updateMemberSchema = z
   .object({
     version: z.number().int().min(1).describe('The version you last read; a mismatch returns 409'),
     name: name.optional(),
-    email: email.optional(),
+    email: email.nullable().optional(),
     phone: phone.nullable().optional(),
     status: z.enum(MEMBER_STATUSES).optional(),
+    remindBeforeDue: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).some((k) => k !== 'version'), {
