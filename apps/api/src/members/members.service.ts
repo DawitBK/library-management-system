@@ -172,7 +172,7 @@ export class MembersService {
       .select()
       .from(members)
       .where(and(eq(members.id, id), isNull(members.deletedAt)))
-      .for('update');
+      .for('no key update');
     if (!row) throw notFound(`Member ${id} does not exist`);
     return row;
   }

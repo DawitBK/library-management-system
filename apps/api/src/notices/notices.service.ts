@@ -141,7 +141,7 @@ export class NoticesService {
         .select({ remindBeforeDue: members.remindBeforeDue })
         .from(members)
         .where(and(eq(members.id, memberId), isNull(members.deletedAt)))
-        .for('update');
+        .for('no key update');
       if (!member) throw unknown();
       if (member.remindBeforeDue !== remindBeforeDue) {
         await tx

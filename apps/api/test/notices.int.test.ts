@@ -130,7 +130,11 @@ beforeAll(async () => {
   librarian = await makeStaff(ctx);
   admin = await makeStaff(ctx, 'admin');
   genreId = await makeGenre(ctx, librarian);
-  await drain(); // whatever other suites left behind
+  // What an earlier run of this suite left behind, when the database is kept between runs.
+  await ctx.pool.query(
+    `update loans set returned_at = now() where returned_at is null and due_at >= '2030-01-01'`,
+  );
+  await drain();
 });
 beforeEach(() => {
   clock.set(null);
@@ -448,6 +452,23 @@ describe('a reserved book', () => {
     await ok(send('post', `/holds/${holds[0]!.id}/cancel`));
     await drain();
     expect(mailer.to(member.email)).toEqual([]);
+  });
+
+  it('does not get in the way of the desk: a return and the same member asking again, at once', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const member = await person();
+      const { loan, book } = await queueFor(member);
+      const again = { memberId: member.id, bookId: book.id };
+      const answers = await Promise.all([
+        send('post', `/loans/${loan.id}/return`),
+        ...Array.from({ length: 4 }, () => send('post', '/holds', again)),
+      ]);
+      statuses.push(...answers.map((r) => r.status));
+      expect(answers[0]!.status).toBe(200);
+    }
+    // The second request is refused politely; neither side is broken off by a deadlock.
+    expect(statuses.filter((s) => s >= 500)).toEqual([]);
   });
 
   it('passes an unclaimed copy on and tells the next member, without anyone at the desk', async () => {

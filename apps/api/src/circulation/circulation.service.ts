@@ -102,6 +102,10 @@ export class CirculationService {
    * both slip under the loan limit, and a copy is picked with `FOR UPDATE SKIP LOCKED`, so two
    * desks lending the last copy never both get it. The database also refuses a second open loan
    * on a copy (partial unique index), whatever this code does.
+   *
+   * Members are locked with NO KEY UPDATE everywhere: it still lets one desk at a time through, but
+   * does not hold up a return that writes the member a message (its foreign key reads the member
+   * after the book, the other way round, and a full lock could end in a deadlock).
    */
   async borrow(
     actor: Principal,
@@ -113,7 +117,7 @@ export class CirculationService {
         .select()
         .from(members)
         .where(and(eq(members.id, input.memberId), isNull(members.deletedAt)))
-        .for('update');
+        .for('no key update');
       if (!member) throw notFound(`Member ${input.memberId} does not exist`);
       if (member.status !== 'active') {
         throw conflict(
