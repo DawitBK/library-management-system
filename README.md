@@ -58,6 +58,13 @@ pnpm lint && pnpm typecheck && pnpm test
 DATABASE_URL=postgres://library:library@localhost:5432/library pnpm test:integration
 ```
 
+## Back it up
+
+`pnpm backup` copies the database and checks the copy, `pnpm restore` brings one back, and
+`pnpm rehearse` proves in one command that a backup can be used: it restores it beside the original,
+compares every table, and signs in on it. How, how often, and what to do after losing the database:
+[docs/backup-and-restore.md](docs/backup-and-restore.md).
+
 ## Layout
 
 ```
@@ -65,6 +72,7 @@ apps/api/        the HTTP API (NestJS)
 apps/web/        the public catalogue and the staff desk (Next.js; ADR 0004)
 packages/kit/    shared building blocks: env, logging, problem+json, pagination, health, OpenAPI
 packages/config/ shared TypeScript and ESLint presets
+scripts/         smoke test, backup, restore and the restore drill
 docs/            ADRs, the enterprise-bar scorecard, the legacy recovery spec
 legacy/          the original front end (removed when the rebuild reaches parity)
 ```
