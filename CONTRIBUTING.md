@@ -18,9 +18,12 @@ pnpm typecheck
 pnpm build
 pnpm test
 pnpm test:integration
+DATABASE_URL=postgres://library:library@localhost:5432/library_smoke pnpm smoke
+DATABASE_URL=postgres://library:library@localhost:5432/library_drill pnpm drill
 ```
 
-CI runs exactly these, in this order.
+CI runs exactly these. The drill needs PostgreSQL's client tools in the server's version, or
+`BACKUP_PG_CONTAINER` set to the server's container.
 
 ## Conventions
 

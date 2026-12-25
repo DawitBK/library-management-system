@@ -158,7 +158,7 @@ export function CirculationDesk() {
               <div>
                 <div className="font-semibold">{member.name}</div>
                 <div className="text-xs text-muted">
-                  {member.cardNumber} · {member.email}
+                  {[member.cardNumber, member.email].filter(Boolean).join(' · ')}
                 </div>
               </div>
               {member.status === 'suspended' ? (

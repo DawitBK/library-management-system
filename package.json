@@ -15,21 +15,25 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "turbo run test",
+    "test": "turbo run test && node --test \"scripts/**/*.test.mjs\"",
     "test:integration": "turbo run test:integration",
     "db:up": "docker compose -f compose.dev.yml up -d --wait",
     "db:down": "docker compose -f compose.dev.yml down",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "backup": "node scripts/backup/backup.mjs",
+    "restore": "node scripts/backup/restore.mjs",
+    "rehearse": "turbo run build --filter=@library/api && node scripts/backup/rehearse.mjs",
+    "drill": "turbo run build --filter=@library/api && node scripts/backup/drill.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@types/node": "^24.19.2",
-    "eslint": "^10.13.0",
+    "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.0.0",
     "globals": "^17.0.0",
     "prettier": "^3.9.10",
     "turbo": "^2.11.9",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.71.2"
+    "typescript-eslint": "^8.77.0"
   }
 }

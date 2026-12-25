@@ -2,7 +2,8 @@
  * End-to-end smoke test of the whole stack as people use it: a real PostgreSQL database, the built
  * API, the built web app, and HTTP between them. An administrator sets the library up, the public
  * browses the catalogue (and search engines are told the right things), the desk lends, queues a
- * hold, returns, hands the held copy to the right member and charges a fine, and every door a
+ * hold, returns, hands the held copy to the right member and charges a fine, members get their
+ * reminders by e-mail (from a mail server inside this script) or at the desk, and every door a
  * librarian must not walk through is tried.
  *
  *   DATABASE_URL=postgres://user:pass@host:5432/library_smoke node scripts/smoke.mjs
@@ -11,6 +12,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -66,6 +68,65 @@ function start(name, file, args, env, cwd = root) {
   });
   children.push(child);
   return () => log;
+}
+
+/** A mail server that accepts everything and keeps it. */
+async function mailServer() {
+  const messages = [];
+  const server = createServer((socket) => {
+    let buffer = '';
+    let inMessage = false;
+    socket.on('error', () => {});
+    socket.write('220 smoke\r\n');
+    socket.on('data', (data) => {
+      buffer += data;
+      for (;;) {
+        const mark = inMessage ? '\r\n.\r\n' : '\r\n';
+        const end = buffer.indexOf(mark);
+        if (end < 0) return;
+        const text = buffer.slice(0, end);
+        buffer = buffer.slice(end + mark.length);
+        if (inMessage) messages.push(parseMail(text));
+        inMessage = !inMessage && text === 'DATA';
+        socket.write(inMessage ? '354 go on\r\n' : '250 ok\r\n');
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.unref();
+  return { url: `smtp://127.0.0.1:${server.address().port}`, messages };
+}
+
+const unquote = (text) =>
+  Buffer.from(
+    text.replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+    'latin1',
+  ).toString('utf8');
+
+function parseMail(raw) {
+  const split = raw.indexOf('\r\n\r\n');
+  const head = raw.slice(0, split).replace(/\r\n[ \t]+/g, ' ');
+  const header = (name) => new RegExp(`^${name}: (.*)$`, 'im').exec(head)?.[1].trim() ?? '';
+  const subject = header('Subject')
+    .replace(/\?= =\?/g, '?==?')
+    .replace(/=\?UTF-8\?Q\?(.*?)\?=/g, (_, text) => unquote(text.replaceAll('_', ' ')));
+  const body = raw.slice(split + 4);
+  const quoted = header('Content-Transfer-Encoding') === 'quoted-printable';
+  return {
+    to: header('To'),
+    subject,
+    body: quoted ? unquote(body.replace(/=\r\n/g, '')) : body,
+  };
+}
+
+/** Wait for something the API does by itself, in its own time. */
+async function eventually(what, ms = 15_000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const found = await what();
+    if (found || Date.now() > until) return found;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function waitFor(url, label, ms = 60_000) {
@@ -188,12 +249,22 @@ const sessionFor = async (creds) => {
 async function main() {
   process.stdout.write(`Smoke test against ${dbName}\n`);
   await recreateDatabase();
+  const mail = await mailServer();
+  const mailTo = (email, subject) =>
+    mail.messages.filter((m) => m.to === email && m.subject.startsWith(subject));
   const apiEnv = {
     DATABASE_URL: databaseUrl,
     JWT_SECRET: randomBytes(32).toString('hex'),
     PORT: String(API_PORT),
     NODE_ENV: 'production',
     LOG_LEVEL: 'warn',
+    SMTP_URL: mail.url,
+    MAIL_FROM: 'Smoke Library <library@smoke.test>',
+    WEB_URL: WEB,
+    // Look often, and at any hour, so the run does not wait for a morning.
+    OUTBOX_POLL_MS: '200',
+    REMINDER_POLL_MS: '200',
+    REMINDER_FROM_HOUR: '0',
   };
   run('apps/api/dist/db/migrate.js', [], apiEnv);
   run('apps/api/dist/bootstrap-admin.js', [], {
@@ -265,6 +336,8 @@ async function main() {
     '/desk/circulation',
     '/desk/loans',
     '/desk/holds',
+    '/desk/notices',
+    '/desk/delivery',
     '/desk/fines',
     '/desk/members',
     '/desk/books',
@@ -346,6 +419,12 @@ async function main() {
     'the returned copy is set aside for the second member',
     ready.json?.status === 'ready' && ready.json?.barcode === barcode,
   );
+  const readyMail = await eventually(() => mailTo('bob@smoke.test', 'Ready to pick up')[0]);
+  check(
+    'and that member is e-mailed until when it is kept',
+    readyMail?.body.includes('We keep it for you until'),
+    JSON.stringify(mail.messages),
+  );
   const stranger = await a.bff('POST', '/members', { name: 'Cy Stranger', email: 'cy@smoke.test' });
   const stolen = await a.bff('POST', '/loans', { memberId: stranger.json?.id, barcode });
   check(
@@ -386,6 +465,76 @@ async function main() {
     JSON.stringify(paid.json),
   );
 
+  // --- reminders: by e-mail, or at the desk for a member without an address
+  const extra = await a.bff('POST', `/books/${book.json?.id}/copies`, { count: 1 });
+  const dee = await a.bff('POST', '/members', { name: 'Dee Paper', phone: '0911 000000' });
+  check('register a member without an e-mail address', dee.status === 201 && !dee.json?.email);
+  const lendDue = async (memberId, due) => {
+    const loan = await a.bff('POST', '/loans', { memberId, bookId: book.json?.id });
+    await pgExec(
+      `update loans set borrowed_at = now() - interval '10 days', due_at = ${due} where id = '${loan.json?.id}'`,
+    );
+    return loan;
+  };
+  const soon = await lendDue(alice.json?.id, "now() + interval '1 day'");
+  await lendDue(dee.json?.id, 'now()');
+  check('two loans are about to fall due', extra.status === 201 && soon.status === 201);
+  const reminder = await eventually(() => mailTo('alice@smoke.test', 'Due soon')[0]);
+  check('a reminder goes out before the due date', reminder?.body.includes('is due back on'));
+  const toTell = await eventually(async () => {
+    const list = await a.bff('GET', `/notices?status=to_tell&memberId=${dee.json?.id}`);
+    return list.json?.items?.[0];
+  });
+  check(
+    'the member without an address is on the desk list',
+    toTell?.kind === 'due_today' && toTell?.deskReason === 'no_email',
+    JSON.stringify(toTell),
+  );
+  const deskList = await a.get('/desk');
+  check(
+    'the desk overview says whom to tell',
+    deskList.text.includes('To tell in person') && deskList.text.includes('Dee Paper'),
+  );
+  const told = await a.bff('POST', `/notices/${toTell?.id}/told`, {});
+  check('the desk records that they were told', told.json?.status === 'told');
+
+  const link = /(\/reminders\?token=(\S+))/.exec(reminder?.body ?? '');
+  const choicePage = await guest.get(link?.[1] ?? '/missing');
+  check(
+    'the link in the reminder opens without signing in',
+    choicePage.status === 200 && choicePage.text.includes('Turn them off'),
+    `${choicePage.status}`,
+  );
+  const still = await a.bff('GET', `/members/${alice.json?.id}`);
+  check('opening it changes nothing', still.json?.remindBeforeDue === true);
+  // Press the page's own button the way a browser without scripts does: send the form with its hidden fields.
+  const form = new FormData();
+  const entity = { '&quot;': '"', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&#x27;': "'" };
+  const plain = (text) => text.replace(/&(quot|amp|lt|gt|#x27);/g, (found) => entity[found]);
+  const choiceForm =
+    /<form[\s\S]*?Turn them off/.exec(choicePage.text.split('<main')[1] ?? '')?.[0] ?? '';
+  for (const [tag] of choiceForm.matchAll(/<input[^>]*>/g)) {
+    const value = (name) => plain(new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1] ?? '');
+    form.set(value('name'), value('value'));
+  }
+  form.set('remind', 'off');
+  const pressed = await fetch(`${WEB}${link?.[1]}`, { method: 'POST', body: form });
+  const answer = await pressed.text();
+  const after = await a.bff('GET', `/members/${alice.json?.id}`);
+  check(
+    'the button on it turns that reminder off',
+    answer.includes('Reminders before the due date are off') &&
+      after.json?.remindBeforeDue === false,
+    `${pressed.status} ${after.json?.remindBeforeDue} ${[...form.keys()]}`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 1500)); // several more looks at the same loans
+  check(
+    'and nobody gets the same message twice',
+    mailTo('alice@smoke.test', 'Due soon').length === 1 &&
+      mailTo('bob@smoke.test', 'Ready to pick up').length === 1,
+    JSON.stringify(mail.messages.map((m) => [m.to, m.subject])),
+  );
+
   // --- a librarian is not an administrator
   await a.bff('POST', '/staff', {
     ...LIBRARIAN,
@@ -403,6 +552,8 @@ async function main() {
     lStaff.status === 307,
     `${lStaff.status}`,
   );
+  const lDelivery = await l.bff('GET', '/outbox-events');
+  check('the API refuses a librarian the delivery list', lDelivery.status === 403);
   const lCreate = await l.bff('POST', '/staff', {
     ...LIBRARIAN,
     email: 'x@smoke.test',

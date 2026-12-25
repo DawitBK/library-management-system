@@ -80,7 +80,7 @@ export class HoldsService {
           .select()
           .from(members)
           .where(and(eq(members.id, input.memberId), isNull(members.deletedAt)))
-          .for('update');
+          .for('no key update');
         if (!member) throw notFound(`Member ${input.memberId} does not exist`);
         if (!(await lockBook(tx, input.bookId)))
           throw notFound(`Book ${input.bookId} does not exist`);

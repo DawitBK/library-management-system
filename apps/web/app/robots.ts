@@ -4,7 +4,7 @@ const SITE_URL = process.env.SITE_URL ?? 'http://localhost:3021';
 
 export default function robots(): MetadataRoute.Robots {
   return {
-    rules: [{ userAgent: '*', allow: '/', disallow: ['/desk', '/login', '/bff'] }],
+    rules: [{ userAgent: '*', allow: '/', disallow: ['/desk', '/login', '/bff', '/reminders'] }],
     sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

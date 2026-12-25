@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, label, parseMoney, toInput } from './format';
+import { formatDate, formatDateTime, formatMoney, label, parseMoney, toInput } from './format';
 
 describe('money input', () => {
   it('parses plain amounts into minor units', () => {
@@ -24,5 +24,13 @@ describe('money input', () => {
   it('labels enum values', () => {
     expect(label('pending_payment')).toBe('Pending payment');
     expect(formatMoney(12050, 'ETB')).toContain('120.50');
+  });
+});
+
+describe('dates', () => {
+  it("names the library's day, not the server's", () => {
+    expect(formatDate('2026-12-25T20:59:00Z')).toBe('25 Dec 2026');
+    expect(formatDate('2026-12-25T21:30:00Z')).toBe('26 Dec 2026');
+    expect(formatDateTime('2026-12-25T21:30:00Z')).toBe('26 Dec 2026, 00:30');
   });
 });

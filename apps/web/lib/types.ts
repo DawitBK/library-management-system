@@ -52,9 +52,10 @@ export interface Member {
   id: string;
   cardNumber: string;
   name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   status: 'active' | 'suspended';
+  remindBeforeDue: boolean;
   version: number;
   createdAt: string;
 }
@@ -104,6 +105,45 @@ export interface Hold {
   expiresAt: string | null;
   closedAt: string | null;
   fulfilledLoanId: string | null;
+}
+
+export type NoticeStatus =
+  'queued' | 'sent' | 'desk' | 'told' | 'not_needed' | 'failed' | 'uncertain' | 'dismissed';
+export interface Notice {
+  id: string;
+  kind: 'due_soon' | 'due_today' | 'overdue' | 'hold_ready';
+  step: number;
+  memberId: string;
+  memberName: string;
+  memberPhone: string | null;
+  bookTitle: string;
+  loanId: string | null;
+  dueOn: string | null;
+  holdId: string | null;
+  releaseAt: string | null;
+  status: NoticeStatus;
+  deskReason: 'no_email' | 'suspended' | 'no_mail_server' | null;
+  subject: string | null;
+  body: string | null;
+  sentTo: string | null;
+  sentAt: string | null;
+  toldAt: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+/** One line of the outbox, as the administrator sees it. */
+export interface OutboxEvent {
+  id: number;
+  topic: string;
+  noticeId: string | null;
+  kind: Notice['kind'] | null;
+  memberId: string | null;
+  memberName: string | null;
+  status: 'pending' | 'sending' | 'sent' | 'skipped' | 'uncertain' | 'failed' | 'dismissed';
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
 }
 
 export interface Summary {

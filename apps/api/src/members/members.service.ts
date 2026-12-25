@@ -29,6 +29,7 @@ export const toMemberDto = (row: MemberRow): MemberDto => ({
   email: row.email,
   phone: row.phone,
   status: row.status,
+  remindBeforeDue: row.remindBeforeDue,
   version: row.version,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
@@ -46,8 +47,9 @@ export class MembersService {
           .values({
             cardNumber: sql<string>`'LM-' || nextval('member_number_seq')`,
             name: input.name,
-            email: input.email,
+            email: input.email ?? null,
             phone: input.phone ?? null,
+            remindBeforeDue: input.remindBeforeDue,
           })
           .returning();
         const after = toMemberDto(row!);
@@ -170,7 +172,7 @@ export class MembersService {
       .select()
       .from(members)
       .where(and(eq(members.id, id), isNull(members.deletedAt)))
-      .for('update');
+      .for('no key update');
     if (!row) throw notFound(`Member ${id} does not exist`);
     return row;
   }

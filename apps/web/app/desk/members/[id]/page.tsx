@@ -4,17 +4,24 @@ import { notFound } from 'next/navigation';
 import { EntityButton } from '@/components/entity-form';
 import type { FieldDef } from '@/components/entity-form';
 import { ActionButton } from '@/components/form';
+import { NoticeTable } from '@/components/notices';
 import { Badge, Empty, PageHeader, Stat, Table, statusTone } from '@/components/ui';
 import { formatDate, formatMoney, label } from '@/lib/format';
 import { api, apiOrNull } from '@/lib/server-api';
-import type { Fine, Hold, Loan, MemberDetail, Page } from '@/lib/types';
+import type { Fine, Hold, Loan, MemberDetail, Notice, Page } from '@/lib/types';
 import { DeleteMember } from './delete-member';
 
 export const metadata: Metadata = { title: 'Member', robots: { index: false } };
 
 const EDIT_FIELDS: FieldDef[] = [
   { key: 'name', label: 'Name', required: true, maxLength: 200 },
-  { key: 'email', label: 'Email', kind: 'email', required: true, maxLength: 254 },
+  {
+    key: 'email',
+    label: 'Email',
+    kind: 'email',
+    maxLength: 254,
+    hint: 'Without one, the desk tells the member about due dates',
+  },
   { key: 'phone', label: 'Phone', maxLength: 20 },
   {
     key: 'status',
@@ -25,23 +32,36 @@ const EDIT_FIELDS: FieldDef[] = [
       { value: 'suspended', label: 'Suspended (cannot borrow or hold)' },
     ],
   },
+  {
+    key: 'remindBeforeDue',
+    label: 'Reminder before the due date',
+    kind: 'select',
+    boolean: true,
+    options: [
+      { value: 'true', label: 'Send it' },
+      { value: 'false', label: 'Member does not want it' },
+    ],
+  },
 ];
 
 export default async function MemberPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const member = await apiOrNull<MemberDetail>(`/members/${id}`);
   if (!member) notFound();
-  const [loans, fines, holds] = await Promise.all([
+  const [loans, fines, holds, notices] = await Promise.all([
     api<Page<Loan>>(`/loans?memberId=${id}&limit=25`),
     api<Page<Fine>>(`/fines?memberId=${id}&limit=25`),
     api<Page<Hold>>(`/holds?memberId=${id}&limit=25`),
+    api<Page<Notice>>(`/notices?memberId=${id}&limit=25`),
   ]);
 
   return (
     <>
       <PageHeader
         title={member.name}
-        subtitle={`${member.cardNumber} · ${member.email}${member.phone ? ` · ${member.phone}` : ''}`}
+        subtitle={[member.cardNumber, member.email ?? 'no e-mail', member.phone]
+          .filter(Boolean)
+          .join(' · ')}
         actions={
           <>
             <Badge tone={statusTone(member.status)}>{label(member.status)}</Badge>
@@ -129,7 +149,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
       ) : null}
 
       {holds.items.length > 0 ? (
-        <section>
+        <section className="mb-6">
           <h2 className="mb-2 text-sm font-semibold">Holds</h2>
           <Table head={['Book', 'Status', 'Place', 'Until']}>
             {holds.items.map((h) => (
@@ -143,6 +163,13 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
               </tr>
             ))}
           </Table>
+        </section>
+      ) : null}
+
+      {notices.items.length > 0 ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold">Messages</h2>
+          <NoticeTable notices={notices.items} />
         </section>
       ) : null}
     </>

@@ -3,6 +3,7 @@ import { recordAudit } from '../common/audit.js';
 import type { Tx } from '../db/db.module.js';
 import { bookCopies, books, holds, members, outboxEvents } from '../db/schema.js';
 import { addDays, POLICY } from '../circulation/policy.js';
+import { queueNotices } from '../notices/queue.js';
 
 /**
  * The hold queue is only ever changed through these functions, always inside the caller's
@@ -22,7 +23,12 @@ export async function lockBook(tx: Tx, bookId: string): Promise<boolean> {
  * Give every available copy of the book to the member who has waited longest. A suspended or
  * deleted member keeps their place but is passed over until they are active again.
  */
-export async function fillHolds(tx: Tx, bookId: string, actor: string): Promise<void> {
+export async function fillHolds(
+  tx: Tx,
+  bookId: string,
+  actor: string,
+  now = new Date(),
+): Promise<void> {
   for (;;) {
     const [hold] = await tx
       .select({ id: holds.id, memberId: holds.memberId })
@@ -50,7 +56,6 @@ export async function fillHolds(tx: Tx, bookId: string, actor: string): Promise<
       .for('update', { skipLocked: true });
     if (!copy) return;
 
-    const now = new Date();
     const expiresAt = addDays(now, POLICY.holdPickupDays);
     await tx
       .update(bookCopies)
@@ -73,16 +78,12 @@ export async function fillHolds(tx: Tx, bookId: string, actor: string): Promise<
       entityId: hold.id,
       after: { copyId: copy.id, barcode: copy.barcode, expiresAt: expiresAt.toISOString() },
     });
-    await tx.insert(outboxEvents).values({
-      topic: 'hold.ready',
-      payload: {
-        holdId: hold.id,
-        memberId: hold.memberId,
-        bookId,
-        barcode: copy.barcode,
-        expiresAt: expiresAt.toISOString(),
-      },
-    });
+    await queueNotices(
+      tx,
+      'hold.ready',
+      [{ kind: 'hold_ready', memberId: hold.memberId, holdId: hold.id, releaseAt: expiresAt }],
+      { bookId, barcode: copy.barcode, expiresAt: expiresAt.toISOString() },
+    );
   }
 }
 
@@ -90,11 +91,15 @@ export async function fillHolds(tx: Tx, bookId: string, actor: string): Promise<
  * Release holds whose pickup time has passed: the copy goes back on the shelf and straight to the
  * next member in line. Safe to call often; a hold is expired exactly once.
  */
-export async function expireStaleHolds(tx: Tx, actor = 'system'): Promise<number> {
+export async function expireStaleHolds(
+  tx: Tx,
+  actor = 'system',
+  now = new Date(),
+): Promise<number> {
   const stale = await tx
     .select({ id: holds.id, bookId: holds.bookId })
     .from(holds)
-    .where(and(eq(holds.status, 'ready'), lt(holds.expiresAt, new Date())))
+    .where(and(eq(holds.status, 'ready'), lt(holds.expiresAt, now)))
     .orderBy(asc(holds.expiresAt));
   let expired = 0;
   for (const { id, bookId } of stale) {
@@ -102,12 +107,12 @@ export async function expireStaleHolds(tx: Tx, actor = 'system'): Promise<number
     const [hold] = await tx
       .select()
       .from(holds)
-      .where(and(eq(holds.id, id), eq(holds.status, 'ready'), lt(holds.expiresAt, new Date())))
+      .where(and(eq(holds.id, id), eq(holds.status, 'ready'), lt(holds.expiresAt, now)))
       .for('update');
     if (!hold) continue;
     await tx
       .update(holds)
-      .set({ status: 'expired', closedAt: new Date(), version: sql`${holds.version} + 1` })
+      .set({ status: 'expired', closedAt: now, version: sql`${holds.version} + 1` })
       .where(eq(holds.id, id));
     if (hold.copyId) {
       await tx
@@ -130,7 +135,7 @@ export async function expireStaleHolds(tx: Tx, actor = 'system'): Promise<number
       topic: 'hold.expired',
       payload: { holdId: id, memberId: hold.memberId, bookId },
     });
-    await fillHolds(tx, bookId, actor);
+    await fillHolds(tx, bookId, actor, now);
     expired += 1;
   }
   return expired;

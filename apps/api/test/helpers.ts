@@ -5,7 +5,7 @@ import pg from 'pg';
 import request from 'supertest';
 import { hashPassword } from '../src/auth/auth.service.js';
 import { envSchema } from '../src/config.js';
-import { createApp } from '../src/create-app.js';
+import { createApp, type AppOptions } from '../src/create-app.js';
 
 export const PASSWORD = 'correct horse battery staple';
 
@@ -24,13 +24,20 @@ export interface Session {
   auth: { Authorization: string };
 }
 
-export async function startContext(): Promise<TestContext> {
+/** The background loops are off, so nothing happens in a suite that it did not ask for. */
+export async function startContext(
+  options: AppOptions = {},
+  settings: Record<string, string> = {},
+): Promise<TestContext> {
   const env = parseEnv(envSchema, {
     ...process.env,
     NODE_ENV: 'test',
     JWT_SECRET: 'test-secret-test-secret-test-secret-123456',
+    OUTBOX_POLL_MS: '0',
+    REMINDER_POLL_MS: '0',
+    ...settings,
   });
-  const app = await createApp(env);
+  const app = await createApp(env, options);
   const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'], max: 2 });
   return {
     app,

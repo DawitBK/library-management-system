@@ -8,11 +8,13 @@ const ITEMS = [
   ['/desk/circulation', 'Lend and return', false],
   ['/desk/loans', 'Loans', false],
   ['/desk/holds', 'Holds', false],
+  ['/desk/notices', 'Messages', false],
   ['/desk/fines', 'Fines', false],
   ['/desk/members', 'Members', false],
   ['/desk/books', 'Books', false],
   ['/desk/genres', 'Genres', false],
   ['/desk/staff', 'Staff', true],
+  ['/desk/delivery', 'Message delivery', true],
   ['/', 'Public catalogue', false],
 ] as const;
 

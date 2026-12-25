@@ -8,11 +8,12 @@ import type { AuthConfig } from './common/auth.js';
 import { DbModule, POOL } from './db/db.module.js';
 import { HoldsModule } from './holds/holds.module.js';
 import { MembersModule } from './members/members.module.js';
+import { NoticesModule, type NoticesConfig } from './notices/notices.module.js';
 import { OpenApiController } from './openapi.js';
 
 @Module({})
 export class AppModule {
-  static register(databaseUrl: string, auth: AuthConfig): DynamicModule {
+  static register(databaseUrl: string, auth: AuthConfig, notices: NoticesConfig): DynamicModule {
     return {
       module: AppModule,
       imports: [
@@ -30,6 +31,7 @@ export class AppModule {
         MembersModule,
         CirculationModule,
         HoldsModule,
+        NoticesModule.register(notices),
       ],
       controllers: [OpenApiController],
     };
